@@ -3,6 +3,7 @@ import { formatPrice } from '../flights/format.ts';
 import Alert from '../ui/Alert.tsx';
 import Loading from '../ui/Loading.tsx';
 import StatusBadge from '../ui/StatusBadge.tsx';
+import { appPath } from '../ui/paths.ts';
 import { btnPrimary, btnSecondary, btnText, panel } from '../ui/styles.ts';
 import { bookingStatusLabel, bookingTone } from '../ui/text.ts';
 import { loadBooking, resumeCheckout, type PublicBooking } from './api.ts';
@@ -143,7 +144,7 @@ export default function Confirmation() {
                     </button>
                     <a
                       className={btnSecondary}
-                      href={`/?reprise=${encodeURIComponent(booking.reference)}&etape=offre`}
+                      href={appPath(`/?reprise=${encodeURIComponent(booking.reference)}&etape=offre`)}
                     >
                       Choisir une autre offre
                     </a>
@@ -170,7 +171,7 @@ export default function Confirmation() {
             )}
           </article>
         )}
-        <a className={`${btnText} mt-4`} href="/">
+        <a className={`${btnText} mt-4`} href={appPath('/')}>
           Retour à la recherche
         </a>
       </section>

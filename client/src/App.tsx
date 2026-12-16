@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import Agency from './agency/Agency.tsx';
 import BookingFlow from './booking/BookingFlow.tsx';
 import Confirmation from './booking/Confirmation.tsx';
+import { appPath, currentPagePath } from './ui/paths.ts';
 
 type Page = 'confirmation' | 'agence' | 'search';
 
@@ -12,7 +13,7 @@ const TITLES: Record<Page, string> = {
 };
 
 export default function App() {
-  const path = window.location.pathname.replace(/\/$/, '') || '/';
+  const path = currentPagePath();
   const page: Page = path === '/confirmation' ? 'confirmation' : path === '/agence' ? 'agence' : 'search';
 
   useEffect(() => {
@@ -23,15 +24,15 @@ export default function App() {
     <div className="flex min-h-screen flex-col bg-page text-ink [color-scheme:light]">
       <header className="bg-navy text-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <a className="flex min-h-11 flex-col justify-center rounded-md" href="/">
+          <a className="flex min-h-11 flex-col justify-center rounded-md" href={appPath('/')}>
             <span className="block text-base font-bold leading-tight tracking-tight">L.A Dream Travel</span>
             <span className="block text-xs font-normal text-white/75">Agence de voyages</span>
           </a>
           <nav aria-label="Principal" className="flex gap-1">
-            <a className={page === 'agence' ? navIdle : navActive} href="/">
+            <a className={page === 'agence' ? navIdle : navActive} href={appPath('/')}>
               Vols
             </a>
-            <a className={page === 'agence' ? navActive : navIdle} href="/agence">
+            <a className={page === 'agence' ? navActive : navIdle} href={appPath('/agence')}>
               Agence
             </a>
           </nav>
