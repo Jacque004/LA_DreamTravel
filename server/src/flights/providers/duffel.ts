@@ -111,7 +111,61 @@ export function createDuffelProvider(options: DuffelOptions): FlightProvider {
         throw new ProviderSearchError(UNAVAILABLE);
       }
     },
+    async getOffer(id, query) {
+      const token = options.token?.trim();
+      if (!token) {
+        throw new ProviderSearchError(NOT_CONFIGURED);
+      }
+
+      try {
+        const response = await fetchImpl(`https://api.duffel.com/air/offers/${encodeURIComponent(id)}`, {
+          method: 'GET',
+          signal: AbortSignal.timeout(options.timeoutMs),
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Duffel-Version': 'v2',
+            Accept: 'application/json',
+          },
+        });
+
+        if (response.status === 404) {
+          return null;
+        }
+
+        if (!response.ok) {
+          const detail = await errorDetail(response);
+          const warning = response.status === 401 || response.status === 403 ? REJECTED : UNAVAILABLE;
+          throw new ProviderSearchError(warning, `HTTP ${response.status} ${detail}`);
+        }
+
+        const body: unknown = await response.json();
+        const envelope = z.object({ data: z.unknown() }).passthrough().safeParse(body);
+        if (!envelope.success) {
+          throw new ProviderSearchError(UNAVAILABLE, 'Réponse illisible');
+        }
+
+        const data = envelope.data.data;
+        if (isRecord(data) && data.live_mode === true) {
+          throw new ProviderSearchError(LIVE_MODE);
+        }
+
+        return mapOffer(data, query) ?? null;
+      } catch (error) {
+        if (error instanceof ProviderSearchError) {
+          throw error;
+        }
+        if (isTimeoutError(error)) {
+          throw new ProviderSearchError(TIMEOUT);
+        }
+        logger.warn(`Duffel : ${error instanceof Error ? error.message : 'erreur'}`);
+        throw new ProviderSearchError(UNAVAILABLE);
+      }
+    },
   };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }
 
 function slicesFor(query: FlightSearchQuery): Array<{

@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import Alert from '../ui/Alert.tsx';
+import Loading from '../ui/Loading.tsx';
+import { btnPrimary, panel } from '../ui/styles.ts';
+import { explainError, httpFailure } from '../ui/text.ts';
 import { formatDuration, formatPrice, formatStops, scheduleParts } from './format.ts';
 import type { FlightOffer, FlightSearchPayload, FlightSearchResponse, TripType } from './types.ts';
 
@@ -13,13 +17,34 @@ type SearchState =
 const inputClass =
   'w-full bg-transparent text-base font-semibold text-ink outline-none [color-scheme:light]';
 
-export default function FlightSearch() {
-  const [origin, setOrigin] = useState('CDG');
-  const [destination, setDestination] = useState('JFK');
-  const [tripType, setTripType] = useState<TripType>('round_trip');
-  const [departureDate, setDepartureDate] = useState(() => shiftDate(1));
-  const [returnDate, setReturnDate] = useState(() => shiftDate(8));
-  const [travelers, setTravelers] = useState('1');
+type FlightSearchProps = {
+  view?: 'all' | 'form' | 'results';
+  initial?: {
+    origin?: string;
+    destination?: string;
+    tripType?: TripType;
+    departureDate?: string;
+    returnDate?: string;
+    travelers?: string;
+  };
+  result?: FlightSearchResponse | null;
+  onSearched?: (payload: FlightSearchPayload, result: FlightSearchResponse) => void;
+  onChoose?: (offer: FlightOffer) => void;
+};
+
+export default function FlightSearch({
+  view = 'all',
+  initial,
+  result = null,
+  onSearched,
+  onChoose,
+}: FlightSearchProps) {
+  const [origin, setOrigin] = useState(initial?.origin ?? 'CDG');
+  const [destination, setDestination] = useState(initial?.destination ?? 'JFK');
+  const [tripType, setTripType] = useState<TripType>(initial?.tripType ?? 'round_trip');
+  const [departureDate, setDepartureDate] = useState(initial?.departureDate ?? shiftDate(1));
+  const [returnDate, setReturnDate] = useState(initial?.returnDate ?? shiftDate(8));
+  const [travelers, setTravelers] = useState(initial?.travelers ?? '1');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [search, setSearch] = useState<SearchState>({ kind: 'idle' });
   const abortRef = useRef<AbortController | null>(null);
@@ -50,6 +75,7 @@ export default function FlightSearch() {
     const errors = validate(payload, tripType, departureDate, returnDate, travelers);
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
+      setSearch({ kind: 'idle' });
       return;
     }
 
@@ -64,6 +90,7 @@ export default function FlightSearch() {
         return;
       }
       setSearch({ kind: 'success', result });
+      onSearched?.(payload, result);
     } catch (error) {
       if (controller.signal.aborted) {
         return;
@@ -80,10 +107,16 @@ export default function FlightSearch() {
     }
   }
 
-  const offerCount =
-    search.kind === 'success'
-      ? search.result.currencyGroups.reduce((sum, group) => sum + group.offers.length, 0)
-      : 0;
+  const shown: FlightSearchResponse | null =
+    view === 'results'
+      ? (result ?? (search.kind === 'success' ? search.result : null))
+      : search.kind === 'success'
+        ? search.result
+        : null;
+
+  const offerCount = shown
+    ? shown.currencyGroups.reduce((sum, group) => sum + group.offers.length, 0)
+    : 0;
 
   const gridClass =
     tripType === 'round_trip'
@@ -92,9 +125,11 @@ export default function FlightSearch() {
 
   return (
     <>
+      {view !== 'results' && (
       <div className="bg-navy">
         <form className="mx-auto max-w-6xl px-4 pb-6" noValidate onSubmit={onSubmit}>
-          <fieldset className="mb-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-white">
+          <h2 className="pt-5 text-lg font-bold text-white">Rechercher un vol</h2>
+          <fieldset className="mb-3 mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-white">
             <legend className="sr-only">Type de trajet</legend>
             <TripChoice
               checked={tripType === 'round_trip'}
@@ -201,7 +236,8 @@ export default function FlightSearch() {
               />
             </Cell>
             <button
-              className="rounded bg-blue px-6 py-3 text-base font-semibold text-white hover:bg-blue-deep disabled:cursor-wait disabled:opacity-60 lg:min-h-full"
+              className={`${btnPrimary} w-full px-6 text-base lg:min-h-full`}
+              aria-busy={search.kind === 'loading'}
               disabled={search.kind === 'loading'}
               type="submit"
             >
@@ -210,47 +246,50 @@ export default function FlightSearch() {
           </div>
         </form>
       </div>
+      )}
 
-      <section
-        aria-busy={search.kind === 'loading'}
-        aria-live="polite"
-        className="mx-auto max-w-6xl px-4 py-5"
-      >
-        {search.kind === 'loading' && (
-          <p className="rounded-lg border border-line bg-white px-4 py-6 text-sm text-muted shadow-sm">
-            Recherche en cours…
-          </p>
-        )}
+      {view !== 'results' && search.kind === 'loading' && (
+        <div className="mx-auto max-w-6xl px-4 py-5">
+          <Loading label="Recherche en cours…" />
+        </div>
+      )}
 
-        {search.kind === 'error' && (
-          <div className="rounded-lg border border-danger bg-white px-4 py-4 shadow-sm" role="alert">
-            <p className="font-semibold text-danger">{search.message}</p>
+      {view !== 'results' && search.kind === 'error' && (
+        <div className="mx-auto max-w-6xl px-4 py-5">
+          <Alert>
+            <p className="font-semibold">{search.message}</p>
             {search.warnings.length > 0 && (
-              <ul className="mt-2 space-y-1 text-sm text-muted">
+              <ul className="mt-2 space-y-1">
                 {search.warnings.map((warning) => (
                   <li key={warning}>{warning}</li>
                 ))}
               </ul>
             )}
-          </div>
-        )}
+          </Alert>
+        </div>
+      )}
 
-        {search.kind === 'success' && (
+      {view !== 'form' && (
+      <section
+        aria-busy={search.kind === 'loading'}
+        aria-live="polite"
+        className="mx-auto max-w-6xl px-4 py-5"
+      >
+        {shown && (
           <div>
-            {search.result.warnings.length > 0 && (
-              <ul
-                className="mb-3 rounded border border-[#feba02] bg-[#fff3cd] px-3 py-2 text-sm text-ink"
-                role="status"
-              >
-                {search.result.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
+            {shown.warnings.length > 0 && (
+              <div className="mb-3">
+                <Alert tone="warning">
+                  <ul className="space-y-1">
+                    {shown.warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                </Alert>
+              </div>
             )}
             {offerCount === 0 ? (
-              <p className="rounded-lg border border-line bg-white px-4 py-6 text-sm text-muted shadow-sm">
-                Aucun vol pour cette recherche.
-              </p>
+              <p className={`${panel} px-4 py-6 text-sm text-muted`}>Aucun vol pour cette recherche.</p>
             ) : (
               <>
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -261,15 +300,15 @@ export default function FlightSearch() {
                     Le moins cher
                   </p>
                 </div>
-                {search.result.currencyGroups.map((group) => (
+                {shown.currencyGroups.map((group) => (
                   <div key={group.currency} className="mb-4">
-                    {search.result.currencyGroups.length > 1 && (
+                    {shown.currencyGroups.length > 1 && (
                       <h3 className="mb-2 text-sm font-semibold text-muted">Prix en {group.currency}</h3>
                     )}
                     <ul className="space-y-3">
                       {group.offers.map((flight) => (
                         <li key={`${flight.provider}-${flight.id}`}>
-                          <OfferRow offer={flight} />
+                          <OfferRow offer={flight} onChoose={onChoose} />
                         </li>
                       ))}
                     </ul>
@@ -279,16 +318,26 @@ export default function FlightSearch() {
             )}
           </div>
         )}
+        {view === 'results' && !shown && (
+          <p className={`${panel} px-4 py-6 text-sm text-muted`}>Lancez une recherche pour voir les offres.</p>
+        )}
       </section>
+      )}
     </>
   );
 }
 
-function OfferRow({ offer }: { offer: FlightOffer }) {
+function OfferRow({
+  offer,
+  onChoose,
+}: {
+  offer: FlightOffer;
+  onChoose?: (offer: FlightOffer) => void;
+}) {
   const hasReturn = Boolean(offer.returnDepartureAt && offer.returnArrivalAt);
 
   return (
-    <article className="rounded-lg border border-line bg-white p-4 shadow-sm">
+    <article className={`${panel} p-4`}>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
         <div className="min-w-0 flex-1">
           <p className="mb-2 text-sm font-semibold">{offer.airline}</p>
@@ -318,6 +367,16 @@ function OfferRow({ offer }: { offer: FlightOffer }) {
             {formatPrice(offer.priceCents, offer.currency)}
           </p>
           <p className="mt-1 text-xs text-muted">prix total</p>
+          {onChoose && (
+            <button
+              className={`${btnPrimary} mt-3 w-full`}
+              disabled={!offer.quoteToken}
+              type="button"
+              onClick={() => onChoose(offer)}
+            >
+              {offer.quoteToken ? 'Choisir' : 'Indisponible'}
+            </button>
+          )}
         </div>
       </div>
     </article>
@@ -418,7 +477,7 @@ function TripChoice({
     <label className="flex cursor-pointer items-center gap-2 text-sm text-white">
       <input
         checked={checked}
-        className="accent-[#feba02]"
+        className="accent-warning"
         name="trip-type"
         type="radio"
         value={value}
@@ -549,10 +608,9 @@ async function requestSearch(
     return body;
   }
 
-  const message =
-    body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
-      ? body.error
-      : 'La recherche a échoué.';
+  const raw =
+    body && typeof body === 'object' && 'error' in body && typeof body.error === 'string' ? body.error : '';
+  const message = explainError(raw, httpFailure(response.status, 'La recherche a échoué.'));
   const fields = readFields(body);
   const warnings = readWarnings(body);
   throw new SearchFailure(message, fields, warnings);

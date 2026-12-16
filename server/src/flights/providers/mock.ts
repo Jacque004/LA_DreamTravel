@@ -36,6 +36,10 @@ export function createMockProvider(): FlightProvider {
     search(query) {
       return Promise.resolve(buildOffers(query));
     },
+    getOffer(id, query) {
+      const found = buildOffers(query).find((offer) => offer.id === id);
+      return Promise.resolve(found ?? null);
+    },
   };
 }
 

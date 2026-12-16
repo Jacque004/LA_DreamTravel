@@ -34,6 +34,11 @@ const schema = z.object({
     blankToUndefined,
     z.coerce.number().int().positive().max(120_000).default(8_000),
   ),
+  STRIPE_SECRET_KEY: z.preprocess(blankToUndefined, z.string().min(1).optional()),
+  STRIPE_WEBHOOK_SECRET: z.preprocess(blankToUndefined, z.string().min(1).optional()),
+  QUOTE_SIGNING_SECRET: z.preprocess(blankToUndefined, z.string().min(16).optional()),
+  SUPABASE_URL: z.preprocess(blankToUndefined, z.string().url().optional()),
+  SUPABASE_SERVICE_ROLE_KEY: z.preprocess(blankToUndefined, z.string().min(1).optional()),
 });
 
 const parsed = schema.safeParse(process.env);

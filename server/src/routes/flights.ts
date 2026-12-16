@@ -1,15 +1,21 @@
 import { Router, type Request, type Response } from 'express';
 import { ZodError } from 'zod';
+import { offerSnapshot, QUOTE_TTL_MS, signQuote } from '../bookings/quote';
 import { AllProvidersFailedError } from '../flights/errors';
 import { flightSearchSchema, toFlightQuery } from '../flights/schema';
 import { searchFlights } from '../flights/search';
-import type { FlightSearchDeps, FlightSearchQuery } from '../flights/types';
+import type { FlightSearchDeps, FlightSearchQuery, FlightSearchResult } from '../flights/types';
 
-export function createFlightsRouter(deps: FlightSearchDeps): Router {
+type QuoteSigner = {
+  secret?: string;
+  now: () => number;
+};
+
+export function createFlightsRouter(deps: FlightSearchDeps, quotes?: QuoteSigner): Router {
   const router = Router();
 
   router.post('/search', (req, res, next) => {
-    handleSearch(req, res, deps).catch(next);
+    handleSearch(req, res, deps, quotes).catch(next);
   });
 
   return router;
@@ -19,6 +25,7 @@ async function handleSearch(
   req: Request,
   res: Response,
   deps: FlightSearchDeps,
+  quotes?: QuoteSigner,
 ): Promise<void> {
   const parsed = flightSearchSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -45,7 +52,7 @@ async function handleSearch(
       marginCents: deps.marginCents,
       timeoutMs: deps.timeoutMs,
     });
-    res.status(200).json(result);
+    res.status(200).json(attachQuotes(result, query, quotes));
   } catch (error) {
     if (error instanceof AllProvidersFailedError) {
       res.status(502).json({
@@ -56,6 +63,36 @@ async function handleSearch(
     }
     throw error;
   }
+}
+
+function attachQuotes(
+  result: FlightSearchResult,
+  query: FlightSearchQuery,
+  quotes?: QuoteSigner,
+): FlightSearchResult {
+  if (!quotes?.secret) {
+    return result;
+  }
+  const secret = quotes.secret;
+  const exp = quotes.now() + QUOTE_TTL_MS;
+  return {
+    warnings: result.warnings,
+    currencyGroups: result.currencyGroups.map((group) => ({
+      currency: group.currency,
+      offers: group.offers.map((offer) => ({
+        ...offerSnapshot(offer),
+        quoteToken: signQuote(
+          {
+            exp,
+            query,
+            offer: offerSnapshot(offer),
+            bumpCents: 0,
+          },
+          secret,
+        ),
+      })),
+    })),
+  };
 }
 
 function fieldErrors(error: ZodError): Record<string, string> {

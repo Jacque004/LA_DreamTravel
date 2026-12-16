@@ -11,6 +11,17 @@
   --color-line: #e7e7e7;
   --color-field: #bdbdbd;
   --color-danger: #d4111e;
+  --color-danger-soft: #fdecee;
+  --color-warning: #feba02;
+  --color-warning-soft: #fff8e6;
+  --color-success: #0b7a3b;
+  --color-success-soft: #e7f6ee;
+  --color-navy-soft: #e8eef6;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-blue);
+  outline-offset: 2px;
 }
 
 body {

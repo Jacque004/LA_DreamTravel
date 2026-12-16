@@ -16,6 +16,7 @@ export type FlightOffer = {
   returnStops?: number;
   priceCents: number;
   currency: string;
+  quoteToken?: string;
 };
 
 export type CurrencyGroup = {

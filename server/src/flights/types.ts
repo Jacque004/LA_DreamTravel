@@ -31,6 +31,7 @@ export type Offer = {
 
 export type PricedOffer = Omit<Offer, 'amountCents'> & {
   priceCents: number;
+  quoteToken?: string;
 };
 
 export type CurrencyGroup = {
@@ -52,4 +53,5 @@ export type FlightSearchDeps = {
 export interface FlightProvider {
   readonly name: FlightProviderName;
   search(query: FlightSearchQuery): Promise<Offer[]>;
+  getOffer?(id: string, query: FlightSearchQuery): Promise<Offer | null>;
 }
