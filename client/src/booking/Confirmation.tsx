@@ -3,14 +3,14 @@ import { formatPrice } from '../flights/format.ts';
 import Alert from '../ui/Alert.tsx';
 import Loading from '../ui/Loading.tsx';
 import StatusBadge from '../ui/StatusBadge.tsx';
-import { appPath } from '../ui/paths.ts';
+import { appPath, pageSearchParams } from '../ui/paths.ts';
 import { btnPrimary, btnSecondary, btnText, panel } from '../ui/styles.ts';
 import { bookingStatusLabel, bookingTone } from '../ui/text.ts';
 import { loadBooking, resumeCheckout, type PublicBooking } from './api.ts';
 import Steps from './Steps.tsx';
 
 export default function Confirmation() {
-  const reference = new URLSearchParams(window.location.search).get('reference') ?? '';
+  const reference = pageSearchParams().get('reference') ?? '';
   const [booking, setBooking] = useState<PublicBooking | null>(null);
   const [message, setMessage] = useState(reference ? '' : 'Référence de réservation manquante.');
   const [busy, setBusy] = useState(false);

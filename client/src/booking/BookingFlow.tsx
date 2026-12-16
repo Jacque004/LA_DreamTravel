@@ -13,6 +13,7 @@ import {
 } from './api.ts';
 import Alert from '../ui/Alert.tsx';
 import Loading from '../ui/Loading.tsx';
+import { pageSearchParams } from '../ui/paths.ts';
 import { btnText } from '../ui/styles.ts';
 import ReviewPay from './ReviewPay.tsx';
 import Steps, { type BookingStep } from './Steps.tsx';
@@ -34,7 +35,7 @@ export default function BookingFlow() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [booting, setBooting] = useState(
-    () => Boolean(new URLSearchParams(window.location.search).get('reprise')),
+    () => Boolean(pageSearchParams().get('reprise')),
   );
 
   useEffect(() => {
@@ -42,7 +43,7 @@ export default function BookingFlow() {
   }, []);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    const params = pageSearchParams();
     const reprise = params.get('reprise');
     if (!reprise) {
       return;
