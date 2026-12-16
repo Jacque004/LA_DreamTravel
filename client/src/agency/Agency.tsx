@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { formatPrice } from '../flights/format.ts';
 import Alert from '../ui/Alert.tsx';
+import { apiUrl } from '../ui/api.ts';
 import Loading from '../ui/Loading.tsx';
 import StatusBadge from '../ui/StatusBadge.tsx';
 import { btnPrimary, btnSecondary, btnText, fieldInput, panel } from '../ui/styles.ts';
@@ -629,7 +630,7 @@ async function requestPaymentLink(token: string, reference: string): Promise<str
 async function getJson<T>(token: string, path: string): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await fetch(apiUrl(path), {
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
     });
   } catch {
@@ -641,7 +642,7 @@ async function getJson<T>(token: string, path: string): Promise<T> {
 async function sendJson<T>(token: string, path: string): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await fetch(apiUrl(path), {
       method: 'POST',
       headers: {
         Accept: 'application/json',

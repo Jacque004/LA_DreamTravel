@@ -1,4 +1,5 @@
 import type { FlightOffer, FlightSearchPayload, FlightSearchResponse } from '../flights/types.ts';
+import { apiUrl } from '../ui/api.ts';
 import { explainError, httpFailure } from '../ui/text.ts';
 
 export type TravelerInput = {
@@ -38,11 +39,9 @@ export type BookingCall =
   | { kind: 'invalid'; message: string; fields?: Record<string, string> }
   | { kind: 'message'; message: string };
 
-const apiBase = import.meta.env.VITE_API_URL ?? '';
-
 export async function loadBookingConfig(): Promise<boolean> {
   try {
-    const response = await fetch(`${apiBase}/api/bookings/config`, { headers: { Accept: 'application/json' } });
+    const response = await fetch(apiUrl('/api/bookings/config'), { headers: { Accept: 'application/json' } });
     if (!response.ok) {
       return false;
     }
@@ -59,7 +58,7 @@ export async function createBooking(input: {
   travelers: TravelerInput[];
   demoIncrease?: boolean;
 }): Promise<BookingCall> {
-  return sendBooking(`${apiBase}/api/bookings`, {
+  return sendBooking(apiUrl('/api/bookings'), {
     quoteToken: input.quoteToken,
     contact: input.contact,
     travelers: input.travelers,
@@ -68,13 +67,13 @@ export async function createBooking(input: {
 }
 
 export async function resumeCheckout(reference: string): Promise<BookingCall> {
-  return sendBooking(`${apiBase}/api/bookings/${encodeURIComponent(reference)}/checkout`, {});
+  return sendBooking(apiUrl(`/api/bookings/${encodeURIComponent(reference)}/checkout`), {});
 }
 
 export async function loadBooking(reference: string): Promise<PublicBooking | null> {
   let response: Response;
   try {
-    response = await fetch(`${apiBase}/api/bookings/${encodeURIComponent(reference)}`, {
+    response = await fetch(apiUrl(`/api/bookings/${encodeURIComponent(reference)}`), {
       headers: { Accept: 'application/json' },
     });
   } catch {
@@ -94,7 +93,7 @@ export async function loadBooking(reference: string): Promise<PublicBooking | nu
 export async function searchAgain(payload: FlightSearchPayload): Promise<FlightSearchResponse> {
   let response: Response;
   try {
-    response = await fetch(`${apiBase}/api/flights/search`, {
+    response = await fetch(apiUrl('/api/flights/search'), {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

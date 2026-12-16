@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Alert from '../ui/Alert.tsx';
+import { apiUrl } from '../ui/api.ts';
 import Loading from '../ui/Loading.tsx';
 import { btnPrimary, panel } from '../ui/styles.ts';
 import { explainError, httpFailure } from '../ui/text.ts';
@@ -578,10 +579,9 @@ async function requestSearch(
   payload: FlightSearchPayload,
   signal: AbortSignal,
 ): Promise<FlightSearchResponse> {
-  const apiBase = import.meta.env.VITE_API_URL ?? '';
   let response: Response;
   try {
-    response = await fetch(`${apiBase}/api/flights/search`, {
+    response = await fetch(apiUrl('/api/flights/search'), {
       method: 'POST',
       headers: {
         Accept: 'application/json',

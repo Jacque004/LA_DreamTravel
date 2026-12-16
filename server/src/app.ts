@@ -29,10 +29,14 @@ type AppOptions = {
 export function createApp(options: AppOptions = {}) {
   const app = express();
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
   app.use(
     cors({
-      origin: env.CLIENT_ORIGIN,
+      origin: [env.CLIENT_ORIGIN, 'https://jacque004.github.io'],
     }),
   );
 
