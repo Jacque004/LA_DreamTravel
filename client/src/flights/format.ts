@@ -10,6 +10,16 @@ export function formatDuration(minutes: number): string {
   return `${hours} h ${rest} min`;
 }
 
+export function providerLabel(provider: string): string {
+  if (provider === 'duffel') {
+    return 'Duffel';
+  }
+  if (provider === 'mock') {
+    return 'Démonstration';
+  }
+  return 'Fournisseur';
+}
+
 export function formatStops(stops: number): string {
   if (stops <= 0) {
     return 'Direct';

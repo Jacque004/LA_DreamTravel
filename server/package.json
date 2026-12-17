@@ -9,9 +9,10 @@
     "dev": "nodemon",
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "jest --runInBand",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
     "typecheck": "tsc --noEmit",
-    "create-agent": "tsx scripts/create-agent.ts"
+    "create-agent": "tsx scripts/create-agent.ts",
+    "create-company-admin": "tsx scripts/create-company-admin.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",
@@ -32,6 +33,7 @@
     "@types/node": "^22.19.3",
     "@types/pg": "^8.15.6",
     "@types/supertest": "^6.0.3",
+    "embedded-postgres": "^19.0.0-beta.20",
     "jest": "^29.7.0",
     "nodemon": "^3.1.11",
     "supertest": "^7.1.4",

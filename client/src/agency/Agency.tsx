@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { useEffect, useRef, useState } from 'react';
+import { useAccount } from '../auth/account.tsx';
+import { endSession } from '../auth/client.ts';
 import { formatPrice } from '../flights/format.ts';
 import Alert from '../ui/Alert.tsx';
 import { apiUrl } from '../ui/api.ts';
@@ -44,15 +45,10 @@ type Totals = {
 type Phase = 'boot' | 'ready' | 'error';
 
 const REFRESH_MS = 12_000;
-const supabase = createSupabase();
 
 export default function Agency() {
-  const [token, setToken] = useState<string | null>(null);
-  const [ready, setReady] = useState(() => supabase === null);
-  const [seenToken, setSeenToken] = useState<string | null>(null);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [authError, setAuthError] = useState('');
+  const { account } = useAccount();
+  const token = account.phase === 'ready' ? account.token : null;
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<Phase>('boot');
   const [refreshing, setRefreshing] = useState(false);
@@ -71,44 +67,10 @@ export default function Agency() {
   const detailRef = useRef(detail);
   const openingRef = useRef(false);
 
-  if (token !== seenToken) {
-    setSeenToken(token);
-    setPhase('boot');
-    setTotals(null);
-    setBookings([]);
-    setDetail(null);
-    setLink('');
-    setCopied(false);
-    setNotice('');
-    setRefreshError('');
-    setChanges([]);
-    setUpdatedAt(null);
-  }
-
   useEffect(() => {
     bookingsRef.current = bookings;
     detailRef.current = detail;
   });
-
-  useEffect(() => {
-    if (!supabase) {
-      return;
-    }
-    let stopped = false;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!stopped) {
-        setToken(data.session?.access_token ?? null);
-        setReady(true);
-      }
-    });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      setToken(session?.access_token ?? null);
-    });
-    return () => {
-      stopped = true;
-      data.subscription.unsubscribe();
-    };
-  }, []);
 
   useEffect(() => {
     if (!token) {
@@ -218,29 +180,8 @@ export default function Agency() {
     };
   }, [token]);
 
-  async function signIn(event: FormEvent) {
-    event.preventDefault();
-    setAuthError('');
-    if (!supabase) {
-      setAuthError("La connexion à l'espace agence n'est pas configurée.");
-      return;
-    }
-    setBusy(true);
-    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-    setBusy(false);
-    if (error) {
-      const offline = /fetch|network|failed/i.test(error.message);
-      setAuthError(
-        offline
-          ? "Le serveur d'authentification est injoignable. Vérifiez votre connexion."
-          : 'Identifiants refusés.',
-      );
-    }
-  }
-
   async function signOut() {
-    await supabase?.auth.signOut();
-    setToken(null);
+    await endSession();
   }
 
   async function openBooking(reference: string) {
@@ -290,54 +231,11 @@ export default function Agency() {
     }
   }
 
-  if (!ready || (token !== null && token !== seenToken)) {
-    return (
-      <div className="mx-auto max-w-6xl px-4 py-8">
-        <Loading label={token ? 'Chargement des réservations…' : "Ouverture de l'espace agence…"} />
-      </div>
-    );
-  }
-
   if (!token) {
     return (
-      <section className="mx-auto max-w-md px-4 py-8">
-        <h2 className="mb-1 text-xl font-bold">Espace agence</h2>
-        <p className="mb-4 text-sm text-muted">Réservé aux agents. Les statuts viennent du serveur.</p>
-        <form className={`${panel} p-4`} onSubmit={(event) => void signIn(event)}>
-          <label className="mb-3 block text-sm font-semibold" htmlFor="agent-email">
-            E-mail
-            <input
-              id="agent-email"
-              className={`${fieldInput} mt-1 font-normal`}
-              type="email"
-              autoComplete="username"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              required
-            />
-          </label>
-          <label className="mb-4 block text-sm font-semibold" htmlFor="agent-password">
-            Mot de passe
-            <input
-              id="agent-password"
-              className={`${fieldInput} mt-1 font-normal`}
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-            />
-          </label>
-          {authError && (
-            <div className="mb-3">
-              <Alert>{authError}</Alert>
-            </div>
-          )}
-          <button className={`${btnPrimary} w-full sm:w-auto`} type="submit" disabled={busy}>
-            {busy ? 'Connexion…' : 'Se connecter'}
-          </button>
-        </form>
-      </section>
+      <div className="mx-auto max-w-6xl px-4 py-8">
+        <Loading label="Ouverture de l'espace agence…" />
+      </div>
     );
   }
 
@@ -510,13 +408,16 @@ export default function Agency() {
                 </ul>
               )}
               {detail.history.length > 0 && (
-                <ul className="mt-3 space-y-1 text-sm text-muted">
+                <>
+                <h4 className="mt-4 text-sm font-semibold">Historique</h4>
+                <ul className="mt-1 space-y-1 text-sm text-muted">
                   {detail.history.map((entry, index) => (
                     <li key={`${entry.label}-${index}`}>
                       {entry.label} · {formatWhen(entry.createdAt)}
                     </li>
                   ))}
                 </ul>
+                </>
               )}
               {detail.status === 'pending' && (
                 <button className={`${btnPrimary} mt-4`} type="button" disabled={busy} onClick={() => void createLink()}>
@@ -593,17 +494,6 @@ function statusChanges(previous: AgencyBooking[], next: AgencyBooking[]): string
   return notes;
 }
 
-function createSupabase(): SupabaseClient | null {
-  const url = import.meta.env.VITE_SUPABASE_URL;
-  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) {
-    return null;
-  }
-  return createClient(url, anonKey, {
-    auth: { persistSession: true, autoRefreshToken: true },
-  });
-}
-
 async function loadDesk(token: string): Promise<{ totals: Totals; bookings: AgencyBooking[] }> {
   const [totals, bookings] = await Promise.all([
     getJson<Totals>(token, '/api/agent/summary'),
@@ -660,7 +550,7 @@ async function sendJson<T>(token: string, path: string): Promise<T> {
 async function readBody<T>(response: Response): Promise<T> {
   const body: unknown = await response.json().catch(() => null);
   if (response.status === 401 || response.status === 403) {
-    await supabase?.auth.signOut();
+    await endSession();
     throw new Error('Accès réservé aux agents.');
   }
   if (!response.ok) {

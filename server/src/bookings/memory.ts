@@ -111,6 +111,7 @@ export function createMemoryBookingRepository(): BookingRepository & {
       bookings.push(booking);
       stamp(booking.reference);
       attachPayment(booking.reference, payment);
+      recordHistory(booking.reference, 'réservation créée');
       return clone(booking);
     },
 
@@ -191,6 +192,7 @@ export function createMemoryBookingRepository(): BookingRepository & {
           booking.payment.stripePaymentIntentId = input.paymentIntentId;
         }
       }
+      recordHistory(input.reference, 'tarif modifié');
     },
 
     async markPaymentCanceled(reference) {
@@ -209,6 +211,7 @@ export function createMemoryBookingRepository(): BookingRepository & {
         booking.payment.stripePaymentIntentId = input.paymentIntentId;
         booking.payment.stripeChargeId = input.chargeId;
       }
+      recordHistory(input.reference, 'paiement confirmé');
     },
 
     async markUnavailable(reference) {

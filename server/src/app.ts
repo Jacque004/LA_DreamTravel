@@ -3,10 +3,14 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import { createAgentVerifier, type AgentVerifier } from './auth/agent';
+import { createIdentityVerifier, type IdentityVerifier } from './auth/identity';
+import { createMemberVerifier } from './auth/member';
 import type { BookingServices } from './bookings/service';
 import { createRequote } from './bookings/recheck';
 import { createPostgresBookingRepository } from './bookings/postgres';
 import type { BookingRepository } from './bookings/repository';
+import { createSupabaseAccountDirectory } from './company/accounts';
+import { createPostgresCompanyRepository } from './company/postgres';
 import { env } from './config/env';
 import { getPool } from './db/pool';
 import { createDuffelProvider } from './flights/providers/duffel';
@@ -14,6 +18,8 @@ import { createMockProvider } from './flights/providers/mock';
 import type { FlightSearchDeps } from './flights/types';
 import { logger } from './logger';
 import { createAgentRouter } from './routes/agent';
+import { createCompanyRouter, type CompanyAccess } from './routes/company';
+import { createMeRouter } from './routes/me';
 import { createBookingsRouter } from './routes/bookings';
 import { createFlightsRouter } from './routes/flights';
 import { healthRouter } from './routes/health';
@@ -24,6 +30,8 @@ type AppOptions = {
   flightSearch?: FlightSearchDeps;
   bookings?: BookingServices;
   agent?: AgentVerifier | null;
+  company?: CompanyAccess | null;
+  identity?: IdentityVerifier | null;
 };
 
 export function createApp(options: AppOptions = {}) {
@@ -57,6 +65,11 @@ export function createApp(options: AppOptions = {}) {
     options.agent !== undefined
       ? options.agent
       : createAgentVerifier(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
+  const identity =
+    options.identity !== undefined
+      ? options.identity
+      : createIdentityVerifier(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
+  const resolveCompany = companyAccess(options.company);
 
   app.post(
     '/api/webhooks/stripe',
@@ -91,7 +104,9 @@ export function createApp(options: AppOptions = {}) {
     }),
   );
   app.use('/api/bookings', createBookingsRouter(bookings));
+  app.use('/api/me', createMeRouter(identity, resolveCompany));
   app.use('/api/agent', createAgentRouter(bookings, agent));
+  app.use('/api/company', createCompanyRouter(resolveCompany));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Élément introuvable' });
@@ -110,6 +125,31 @@ export function createApp(options: AppOptions = {}) {
   );
 
   return app;
+}
+
+function companyAccess(injected: CompanyAccess | null | undefined): () => CompanyAccess | null {
+  if (injected !== undefined) {
+    return () => injected;
+  }
+
+  let resolved: CompanyAccess | null | undefined;
+  return () => {
+    if (resolved !== undefined) {
+      return resolved;
+    }
+    const verify = createMemberVerifier(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
+    const url = env.SUPABASE_URL;
+    const key = env.SUPABASE_SERVICE_ROLE_KEY;
+    resolved =
+      verify && env.DATABASE_URL && url && key
+        ? {
+            verify,
+            repository: createPostgresCompanyRepository(getPool()),
+            accounts: createSupabaseAccountDirectory(url, key, getPool()),
+          }
+        : null;
+    return resolved;
+  };
 }
 
 function bookingServicesFromEnv(flightSearch: FlightSearchDeps): BookingServices | null {

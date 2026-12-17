@@ -4,7 +4,7 @@ import { apiUrl } from '../ui/api.ts';
 import Loading from '../ui/Loading.tsx';
 import { btnPrimary, panel } from '../ui/styles.ts';
 import { explainError, httpFailure } from '../ui/text.ts';
-import { formatDuration, formatPrice, formatStops, scheduleParts } from './format.ts';
+import { formatDuration, formatPrice, formatStops, providerLabel, scheduleParts } from './format.ts';
 import type { FlightOffer, FlightSearchPayload, FlightSearchResponse, TripType } from './types.ts';
 
 type FieldErrors = Record<string, string>;
@@ -341,7 +341,12 @@ function OfferRow({
     <article className={`${panel} p-4`}>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
         <div className="min-w-0 flex-1">
-          <p className="mb-2 text-sm font-semibold">{offer.airline}</p>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <p className="text-sm font-semibold">{offer.airline}</p>
+            <span className="rounded-full border border-line px-2 py-0.5 text-xs font-semibold text-muted">
+              {providerLabel(offer.provider)}
+            </span>
+          </div>
           <Leg
             arrivalAt={offer.arrivalAt}
             departureAt={offer.departureAt}

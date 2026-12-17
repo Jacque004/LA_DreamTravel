@@ -204,6 +204,10 @@ describe('agence et webhooks Stripe', () => {
       .set('Authorization', AGENT);
     expect(detail.body.status).toBe('confirmed');
     expect(detail.body.paymentStatus).toBe('succeeded');
+    expect(detail.body.history.map((entry: { label: string }) => entry.label)).toEqual([
+      'réservation créée',
+      'paiement confirmé',
+    ]);
   });
 
   it('passe en anomalie sans capture si le montant diffère', async () => {
@@ -223,6 +227,7 @@ describe('agence et webhooks Stripe', () => {
       .set('Authorization', AGENT);
     expect(detail.body.status).toBe('anomalie');
     expect(detail.body.history.map((entry: { label: string }) => entry.label)).toEqual([
+      'réservation créée',
       'montant incorrect',
     ]);
 
@@ -252,6 +257,7 @@ describe('agence et webhooks Stripe', () => {
       .set('Authorization', AGENT);
     expect(detail.body.status).toBe('anomalie');
     expect(detail.body.history.map((entry: { label: string }) => entry.label)).toEqual([
+      'réservation créée',
       'devise incorrecte',
     ]);
   });

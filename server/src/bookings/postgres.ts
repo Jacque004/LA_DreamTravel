@@ -88,6 +88,7 @@ export function createPostgresBookingRepository(pool: Pool): BookingRepository {
           const bookingId = asId(row.id);
           await insertTravelers(client, bookingId, input.travelers);
           const payment = await insertPayment(client, bookingId, input.amountCents);
+          await insertOperation(client, reference, 'réservation créée');
           await client.query('commit');
           return mapBooking(row, input.travelers, payment);
         } catch (error) {
@@ -200,6 +201,7 @@ export function createPostgresBookingRepository(pool: Pool): BookingRepository {
            )`,
           [input.reference, input.paymentIntentId],
         );
+        await insertOperation(client, input.reference, 'tarif modifié');
         await client.query('commit');
       } catch (error) {
         await client.query('rollback');
@@ -250,6 +252,7 @@ export function createPostgresBookingRepository(pool: Pool): BookingRepository {
            )`,
           [input.reference, input.paymentIntentId, input.chargeId],
         );
+        await insertOperation(client, input.reference, 'paiement confirmé');
         await client.query('commit');
       } catch (error) {
         await client.query('rollback');

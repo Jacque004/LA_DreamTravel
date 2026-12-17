@@ -1,4 +1,4 @@
-import { formatPrice, scheduleParts } from '../flights/format.ts';
+import { formatPrice, providerLabel, scheduleParts } from '../flights/format.ts';
 import type { FlightOffer } from '../flights/types.ts';
 import Alert from '../ui/Alert.tsx';
 import { btnPrimary, btnSecondary, btnText, panel } from '../ui/styles.ts';
@@ -74,6 +74,7 @@ export default function ReviewPay({
 
       <article className={`${panel} p-4`}>
         <p className="font-semibold">{offer.airline}</p>
+        <p className="mt-1 text-xs font-semibold text-muted">{providerLabel(offer.provider)}</p>
         <p className="mt-1 text-sm text-muted">
           {offer.origin} → {offer.destination} · {departure.day} {departure.time}
         </p>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { formatPrice } from '../flights/format.ts';
+import { formatPrice, providerLabel } from '../flights/format.ts';
 import Alert from '../ui/Alert.tsx';
 import Loading from '../ui/Loading.tsx';
 import StatusBadge from '../ui/StatusBadge.tsx';
@@ -154,7 +154,7 @@ export default function Confirmation() {
             )}
             {booking.offer && (
               <p className="mt-4 text-sm">
-                {booking.offer.airline} · {booking.offer.origin} → {booking.offer.destination}
+                {booking.offer.airline} · {providerLabel(booking.offer.provider)} · {booking.offer.origin} → {booking.offer.destination}
               </p>
             )}
             <ul className="mt-2 text-sm">

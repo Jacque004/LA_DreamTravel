@@ -13,8 +13,11 @@ export function getPool(): Pool {
     pool = new Pool({
       connectionString: env.DATABASE_URL,
       max: 10,
-      idleTimeoutMillis: 10_000,
-      connectionTimeoutMillis: 5_000,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 20_000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10_000,
+      allowExitOnIdle: true,
     });
 
     pool.on('error', (error: Error) => {

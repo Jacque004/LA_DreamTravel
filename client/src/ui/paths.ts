@@ -13,14 +13,22 @@ function splitPath(pathWithQuery: string): { suffix: string; query: string } {
 
 /**
  * Lien interne.
- * En local : « /agence ».
- * Sur GitHub Pages : « /LA_DreamTravel/agence/ », avec le slash final pour servir index.html.
+ * En local : « /login ».
+ * Sur GitHub Pages : « /LA_DreamTravel/login/ », avec le slash final pour servir index.html.
  */
 export function appPath(pathWithQuery = '/'): string {
   const { suffix, query } = splitPath(pathWithQuery);
   const base = siteBase();
   const path = !base || suffix === '/' ? suffix : `${suffix.replace(/\/$/, '')}/`;
   return `${base}${path}${query}`;
+}
+
+export function goTo(pathWithQuery: string): void {
+  const target = appPath(pathWithQuery);
+  const here = `${window.location.pathname}${window.location.search}`;
+  if (here !== target) {
+    window.location.replace(target);
+  }
 }
 
 /** Chemin de la page, sans le préfixe du site ni le slash final. */

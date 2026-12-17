@@ -287,6 +287,12 @@ describe('hausse de tarif', () => {
     expect(confirmation.body.travelers).toEqual([
       { givenName: 'Camille', familyName: 'Martin', birthDate: '1990-04-12' },
     ]);
+
+    const detail = await harness.repository.agencyDetail(created.body.reference as string);
+    expect(detail?.history.map((entry) => entry.label)).toEqual([
+      'réservation créée',
+      'tarif modifié',
+    ]);
   });
 
   it('ouvre une nouvelle session à 495 € après avoir annulé l’autorisation de 430 €', async () => {
