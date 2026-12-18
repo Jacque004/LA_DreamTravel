@@ -54,10 +54,13 @@ type GatewayProbe = {
     currency: string;
     captureMethod: 'manual';
     productName: string;
+    idempotencyKey: string;
   }>;
   captured: string[];
   captureCalls: string[];
   canceled: string[];
+  expire(id: string): void;
+  complete(id: string): void;
 };
 
 function createGateway(failConfirmAfterCapture = false): GatewayProbe & {
@@ -68,17 +71,49 @@ function createGateway(failConfirmAfterCapture = false): GatewayProbe & {
   const captureCalls: string[] = [];
   const canceled: string[] = [];
   const charged = new Set<string>();
+  const remoteStatus = new Map<string, 'open' | 'complete' | 'expired'>();
+  const known = new Map<string, { url: string; amountCents: number; currency: string; paymentId: number }>();
 
   const gateway: StripeGateway = {
     async createCheckoutSession(input) {
+      const previous = [...known.entries()].find(([, value]) => value.paymentId === input.paymentId);
+      if (previous && input.idempotencyKey === `checkout-${input.paymentId}`) {
+        return { id: previous[0], url: previous[1].url };
+      }
       sessions.push({
         amountCents: input.amountCents,
         currency: input.currency,
         captureMethod: input.captureMethod,
         productName: input.productName,
+        idempotencyKey: input.idempotencyKey,
       });
       const id = `cs_${sessions.length}`;
-      return { id, url: `https://checkout.test/${id}` };
+      const url = `https://checkout.test/${id}`;
+      known.set(id, {
+        url,
+        amountCents: input.amountCents,
+        currency: input.currency,
+        paymentId: input.paymentId,
+      });
+      remoteStatus.set(id, 'open');
+      return { id, url };
+    },
+    async retrieveCheckoutSession(id) {
+      const stored = known.get(id);
+      if (!stored) {
+        return null;
+      }
+      const status = remoteStatus.get(id) ?? 'open';
+      return {
+        id,
+        url: status === 'open' ? stored.url : null,
+        status,
+        amountTotal: stored.amountCents,
+        currency: stored.currency.toLowerCase(),
+        bookingReference: null,
+        paymentId: stored.paymentId,
+        paymentIntentId: status === 'complete' ? `pi_${id}` : null,
+      };
     },
     async capturePaymentIntent(id) {
       captureCalls.push(id);
@@ -110,6 +145,12 @@ function createGateway(failConfirmAfterCapture = false): GatewayProbe & {
     captured,
     captureCalls,
     canceled,
+    expire(id: string) {
+      remoteStatus.set(id, 'expired');
+    },
+    complete(id: string) {
+      remoteStatus.set(id, 'complete');
+    },
     armCrash(repository) {
       if (!failConfirmAfterCapture) {
         return repository;
@@ -122,7 +163,7 @@ function createGateway(failConfirmAfterCapture = false): GatewayProbe & {
             crash = false;
             throw new Error('écriture interrompue');
           }
-          await repository.markConfirmed(input);
+          return repository.markConfirmed(input);
         },
       };
     },
@@ -323,7 +364,7 @@ describe('agence et webhooks Stripe', () => {
       type: 'checkout.session.expired',
       data: {
         object: {
-          id: 'cs_expired',
+          id: 'cs_1',
           amount_total: QUOTED_CENTS,
           currency: 'eur',
           metadata: { bookingReference: reference },
@@ -446,14 +487,14 @@ describe('agence et webhooks Stripe', () => {
 
     expect(link.status).toBe(200);
     expect(link.body.checkoutUrl).toMatch(/^https:\/\/checkout\.test\//);
-    expect(harness.sessions).toEqual([
-      {
-        amountCents: 45_000,
-        currency: 'EUR',
-        captureMethod: 'manual',
-        productName: 'Réservation RES-001',
-      },
-    ]);
+    expect(harness.sessions).toHaveLength(1);
+    expect(harness.sessions[0]).toMatchObject({
+      amountCents: 45_000,
+      currency: 'EUR',
+      captureMethod: 'manual',
+      productName: 'Réservation RES-001',
+    });
+    expect(harness.sessions[0]?.idempotencyKey).toMatch(/^checkout-\d+$/);
 
     const paid = await postEvent(
       harness.app,
@@ -471,5 +512,106 @@ describe('agence et webhooks Stripe', () => {
       currency: 'EUR',
       paymentStatus: 'succeeded',
     });
+  });
+
+  it('réutilise la session ouverte', async () => {
+    const harness = createHarness();
+    const created = await request(harness.app).post('/api/bookings').send(passengerBody(quoteToken(QUOTED_CENTS)));
+    const again = await request(harness.app)
+      .post(`/api/bookings/${created.body.reference as string}/checkout`)
+      .send({});
+
+    expect(again.status).toBe(200);
+    expect(again.body.checkoutUrl).toBe(created.body.checkoutUrl);
+    expect(harness.sessions).toHaveLength(1);
+  });
+
+  it('confirme le dossier en relisant la session Stripe', async () => {
+    const harness = createHarness();
+    const reference = await bookFlight(harness.app);
+    harness.complete('cs_1');
+
+    const booking = await request(harness.app).get(`/api/bookings/${reference}`);
+    expect(booking.status).toBe(200);
+    expect(booking.body.status).toBe('confirmed');
+    expect(harness.captured).toEqual(['pi_cs_1']);
+  });
+
+  it('laisse le nouveau paiement en attente si l’ancienne session expire', async () => {
+    const harness = createHarness();
+    const reference = await bookFlight(harness.app);
+    harness.expire('cs_1');
+
+    const renewed = await request(harness.app).post(`/api/bookings/${reference}/checkout`).send({});
+    expect(renewed.status).toBe(200);
+    expect(harness.sessions).toHaveLength(2);
+
+    const expired = await postEvent(harness.app, {
+      id: 'evt_expired_late',
+      type: 'checkout.session.expired',
+      data: {
+        object: {
+          id: 'cs_1',
+          amount_total: QUOTED_CENTS,
+          currency: 'eur',
+          metadata: { bookingReference: reference },
+          payment_intent: 'pi_old',
+        },
+      },
+    });
+    expect(expired.status).toBe(200);
+    expect(harness.captured).toEqual([]);
+
+    const detail = await request(harness.app)
+      .get(`/api/agent/bookings/${reference}`)
+      .set('Authorization', AGENT);
+    expect(detail.body.status).toBe('pending');
+    expect(detail.body.paymentStatus).toBe('pending');
+    expect(detail.body.payments.map((payment: { status: string; stripeCheckoutSessionId: string | null }) => ({
+      status: payment.status,
+      stripeCheckoutSessionId: payment.stripeCheckoutSessionId,
+    }))).toEqual([
+      { status: 'canceled', stripeCheckoutSessionId: 'cs_1' },
+      { status: 'pending', stripeCheckoutSessionId: 'cs_2' },
+    ]);
+  });
+
+  it('annule une seconde autorisation quand le dossier est déjà confirmé', async () => {
+    const harness = createHarness();
+    const reference = await bookFlight(harness.app);
+    await postEvent(harness.app, completedEvent('evt_first', reference, QUOTED_CENTS, 'eur', 'pi_first'));
+
+    const extra = await postEvent(
+      harness.app,
+      completedEvent('evt_extra', reference, QUOTED_CENTS, 'eur', 'pi_extra'),
+    );
+    expect(extra.status).toBe(200);
+    expect(harness.captured).toEqual(['pi_first']);
+    expect(harness.canceled).toContain('pi_extra');
+  });
+
+  it('ignore un échec qui vise un autre paiement', async () => {
+    const harness = createHarness();
+    const reference = await bookFlight(harness.app);
+    const failed = await postEvent(harness.app, {
+      id: 'evt_other_payment',
+      type: 'payment_intent.payment_failed',
+      data: {
+        object: {
+          id: 'pi_other',
+          amount: QUOTED_CENTS,
+          currency: 'eur',
+          metadata: { bookingReference: reference, paymentId: '999' },
+        },
+      },
+    });
+
+    expect(failed.status).toBe(200);
+    const detail = await request(harness.app)
+      .get(`/api/agent/bookings/${reference}`)
+      .set('Authorization', AGENT);
+    expect(detail.body.status).toBe('pending');
+    expect(detail.body.paymentStatus).toBe('pending');
+    expect(detail.body.history.map((entry: { label: string }) => entry.label)).not.toContain('paiement échoué');
   });
 });

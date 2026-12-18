@@ -69,7 +69,7 @@ export function createDuffelProvider(options: DuffelOptions): FlightProvider {
         throw new ProviderSearchError(NOT_CONFIGURED);
       }
 
-      const supplierTimeoutMs = Math.min(60_000, Math.max(2_000, options.timeoutMs - 2_000));
+      const supplierTimeoutMs = Math.min(50_000, Math.max(2_000, options.timeoutMs - 10_000));
       const url = new URL(OFFER_REQUEST_URL);
       url.searchParams.set('return_offers', 'true');
       url.searchParams.set('supplier_timeout', String(supplierTimeoutMs));

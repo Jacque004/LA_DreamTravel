@@ -1,6 +1,7 @@
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { env } from '../config/env';
 import { logger } from '../logger';
+import { retryTransient } from './transient';
 
 let pool: Pool | null = null;
 
@@ -23,7 +24,22 @@ export function getPool(): Pool {
     pool.on('error', (error: Error) => {
       logger.error(`Connexion Postgres interrompue : ${error.message}`);
     });
+    installTransientRetry(pool);
   }
 
   return pool;
+}
+
+function installTransientRetry(pool: Pool): void {
+  const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+  const connect = pool.connect.bind(pool) as Pool['connect'] & (() => Promise<PoolClient>);
+
+  pool.query = ((...args: unknown[]) => retryTransient(() => query(...args))) as Pool['query'];
+
+  pool.connect = ((callback?: unknown) => {
+    if (typeof callback === 'function') {
+      return connect(callback as never);
+    }
+    return retryTransient(() => connect());
+  }) as Pool['connect'];
 }

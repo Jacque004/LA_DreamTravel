@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import FlightSearch from '../flights/FlightSearch.tsx';
 import type { FlightOffer, FlightSearchPayload, FlightSearchResponse } from '../flights/types.ts';
 import {
@@ -33,6 +33,7 @@ export default function BookingFlow() {
   const [reference, setReference] = useState<string | null>(null);
   const [demoEnabled, setDemoEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
+  const paying = useRef(false);
   const [message, setMessage] = useState('');
   const [booting, setBooting] = useState(
     () => Boolean(pageSearchParams().get('reprise')),
@@ -132,53 +133,62 @@ export default function BookingFlow() {
   }
 
   async function pay(demoIncrease: boolean) {
-    if (!offer) {
+    if (!offer || paying.current) {
       return;
     }
+    paying.current = true;
     setBusy(true);
     setMessage('');
-    const token = !demoIncrease && priceChange?.nextQuoteToken ? priceChange.nextQuoteToken : offer.quoteToken;
-    const useExisting = Boolean(reference) && !demoIncrease && !priceChange?.nextQuoteToken;
-    const resultCall = useExisting && reference
-      ? await resumeCheckout(reference)
-      : token
-        ? await createBooking({
-            quoteToken: token,
-            contact,
-            travelers,
-            ...(demoIncrease ? { demoIncrease: true } : {}),
-          })
-        : { kind: 'message' as const, message: 'Relancez la recherche pour obtenir un devis.' };
-    setBusy(false);
+    let redirecting = false;
+    try {
+      const token = !demoIncrease && priceChange?.nextQuoteToken ? priceChange.nextQuoteToken : offer.quoteToken;
+      const useExisting = Boolean(reference) && !demoIncrease && !priceChange?.nextQuoteToken;
+      const resultCall = useExisting && reference
+        ? await resumeCheckout(reference)
+        : token
+          ? await createBooking({
+              quoteToken: token,
+              contact,
+              travelers,
+              ...(demoIncrease ? { demoIncrease: true } : {}),
+            })
+          : { kind: 'message' as const, message: 'Relancez la recherche pour obtenir un devis.' };
 
-    if (resultCall.kind === 'checkout') {
-      setReference(resultCall.reference);
-      window.location.assign(resultCall.checkoutUrl);
-      return;
-    }
-    if (resultCall.kind === 'price_changed') {
-      setPriceChange(resultCall.priceChange);
-      if (offer) {
-        setOffer({
-          ...offer,
-          priceCents: resultCall.priceChange.nextCents,
-          currency: resultCall.priceChange.currency,
-          ...(resultCall.priceChange.nextQuoteToken
-            ? { quoteToken: resultCall.priceChange.nextQuoteToken }
-            : {}),
-        });
+      if (resultCall.kind === 'checkout') {
+        redirecting = true;
+        setReference(resultCall.reference);
+        window.location.assign(resultCall.checkoutUrl);
+        return;
       }
-      return;
-    }
-    if (resultCall.kind === 'invalid') {
-      setErrors(resultCall.fields ?? {});
+      if (resultCall.kind === 'price_changed') {
+        setPriceChange(resultCall.priceChange);
+        if (offer) {
+          setOffer({
+            ...offer,
+            priceCents: resultCall.priceChange.nextCents,
+            currency: resultCall.priceChange.currency,
+            ...(resultCall.priceChange.nextQuoteToken
+              ? { quoteToken: resultCall.priceChange.nextQuoteToken }
+              : {}),
+          });
+        }
+        return;
+      }
+      if (resultCall.kind === 'invalid') {
+        setErrors(resultCall.fields ?? {});
+        setMessage(resultCall.message);
+        if (resultCall.fields) {
+          setStep('travelers');
+        }
+        return;
+      }
       setMessage(resultCall.message);
-      if (resultCall.fields) {
-        setStep('travelers');
+    } finally {
+      if (!redirecting) {
+        paying.current = false;
+        setBusy(false);
       }
-      return;
     }
-    setMessage(resultCall.message);
   }
 
   const initial = payload

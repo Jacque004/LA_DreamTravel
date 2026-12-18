@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto';
 import type { Pool, PoolClient } from 'pg';
+import { isTransientDbError } from '../db/transient';
 import type { FlightSearchQuery, PricedOffer } from '../flights/types';
 import type {
   AgencyDetail,
@@ -51,8 +52,9 @@ export function createPostgresBookingRepository(pool: Pool): BookingRepository {
     async createPending(input) {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const reference = `LDT-${randomBytes(5).toString('hex').toUpperCase()}`;
-        const client = await pool.connect();
+        let client: PoolClient | undefined;
         try {
+          client = await pool.connect();
           await client.query('begin');
           const inserted = await client.query<BookingRow>(
             `insert into public.bookings (
@@ -92,13 +94,13 @@ export function createPostgresBookingRepository(pool: Pool): BookingRepository {
           await client.query('commit');
           return mapBooking(row, input.travelers, payment);
         } catch (error) {
-          await client.query('rollback');
-          if (isReferenceConflict(error) && attempt < 2) {
+          await client?.query('rollback').catch(() => undefined);
+          if ((isReferenceConflict(error) || isTransientDbError(error)) && attempt < 2) {
             continue;
           }
           throw error;
         } finally {
-          client.release();
+          client?.release();
         }
       }
       throw new Error('Référence de réservation indisponible');
@@ -141,36 +143,69 @@ export function createPostgresBookingRepository(pool: Pool): BookingRepository {
       );
     },
 
-    async setCheckoutSession(reference, sessionId) {
-      await pool.query(
-        `update public.payments
-         set stripe_checkout_session_id = $2
-         where id = (
-           select p.id
-           from public.payments p
-           join public.bookings b on b.id = p.booking_id
-           where b.reference = $1
-           order by p.id desc
-           limit 1
-         )`,
-        [reference, sessionId],
+    async findPaymentForCheckout(reference, checkoutSessionId) {
+      const result = await pool.query<PaymentRow>(
+        `select p.id, p.amount_cents, p.status, p.stripe_checkout_session_id,
+                p.stripe_payment_intent_id, p.stripe_charge_id
+         from public.payments p
+         join public.bookings b on b.id = p.booking_id
+         where b.reference = $1
+           and (
+             p.stripe_checkout_session_id = $2
+             or (
+               not exists (
+                 select 1
+                 from public.payments matched
+                 join public.bookings matched_booking on matched_booking.id = matched.booking_id
+                 where matched_booking.reference = $1
+                   and matched.stripe_checkout_session_id = $2
+               )
+               and p.status = 'pending'
+               and (
+                 select count(*)
+                 from public.payments pending_payment
+                 join public.bookings pending_booking on pending_booking.id = pending_payment.booking_id
+                 where pending_booking.reference = $1
+                   and pending_payment.status = 'pending'
+               ) = 1
+             )
+           )
+         order by case when p.stripe_checkout_session_id = $2 then 0 else 1 end, p.id desc
+         limit 1`,
+        [reference, checkoutSessionId],
       );
+      const row = result.rows[0];
+      return row ? mapPayment(row) : null;
     },
 
-    async setPaymentIntent(reference, paymentIntentId) {
-      await pool.query(
-        `update public.payments
-         set stripe_payment_intent_id = $2
-         where id = (
-           select p.id
-           from public.payments p
-           join public.bookings b on b.id = p.booking_id
-           where b.reference = $1
-           order by p.id desc
-           limit 1
-         )`,
-        [reference, paymentIntentId],
+    async setCheckoutSession(reference, paymentId, sessionId) {
+      const updated = await pool.query(
+        `update public.payments p
+         set stripe_checkout_session_id = $3
+         from public.bookings b
+         where p.id = $2
+           and b.id = p.booking_id
+           and b.reference = $1`,
+        [reference, paymentId, sessionId],
       );
+      if ((updated.rowCount ?? 0) === 0) {
+        throw new Error('Paiement introuvable');
+      }
+    },
+
+    async setPaymentIntent(reference, paymentId, paymentIntentId) {
+      const updated = await pool.query(
+        `update public.payments p
+         set stripe_payment_intent_id = $3
+         from public.bookings b
+         where p.id = $2
+           and b.id = p.booking_id
+           and b.reference = $1`,
+        [reference, paymentId, paymentIntentId],
+      );
+      if ((updated.rowCount ?? 0) === 0) {
+        throw new Error('Paiement introuvable');
+      }
     },
 
     async applyPriceChange(input) {
@@ -231,29 +266,38 @@ export function createPostgresBookingRepository(pool: Pool): BookingRepository {
       const client = await pool.connect();
       try {
         await client.query('begin');
+        const superseded = await client.query<{ stripe_payment_intent_id: string | null }>(
+          `update public.payments
+           set status = 'canceled'
+           where booking_id = (select id from public.bookings where reference = $1)
+             and id <> $2
+             and status = 'pending'
+           returning stripe_payment_intent_id`,
+          [input.reference, input.paymentId],
+        );
+        const confirmed = await client.query(
+          `update public.payments
+           set status = 'succeeded',
+               stripe_payment_intent_id = $3,
+               stripe_charge_id = $4
+           where id = $2
+             and booking_id = (select id from public.bookings where reference = $1)`,
+          [input.reference, input.paymentId, input.paymentIntentId, input.chargeId],
+        );
+        if ((confirmed.rowCount ?? 0) === 0) {
+          throw new Error('Paiement introuvable');
+        }
         await client.query(
           `update public.bookings
            set status = 'confirmed', fare_state = 'matched'
            where reference = $1`,
           [input.reference],
         );
-        await client.query(
-          `update public.payments
-           set status = 'succeeded',
-               stripe_payment_intent_id = $2,
-               stripe_charge_id = $3
-           where id = (
-             select p.id
-             from public.payments p
-             join public.bookings b on b.id = p.booking_id
-             where b.reference = $1
-             order by p.id desc
-             limit 1
-           )`,
-          [input.reference, input.paymentIntentId, input.chargeId],
-        );
         await insertOperation(client, input.reference, 'paiement confirmé');
         await client.query('commit');
+        return superseded.rows.flatMap((row) =>
+          row.stripe_payment_intent_id ? [row.stripe_payment_intent_id] : [],
+        );
       } catch (error) {
         await client.query('rollback');
         throw error;
@@ -306,6 +350,7 @@ export function createPostgresBookingRepository(pool: Pool): BookingRepository {
       const client = await pool.connect();
       try {
         await client.query('begin');
+        await client.query('select id from public.bookings where reference = $1 for update', [reference]);
         await cancelPendingPayment(client, reference);
         const booking = await client.query<{ id: string | number }>(
           'select id from public.bookings where reference = $1',
@@ -475,24 +520,43 @@ export function createPostgresBookingRepository(pool: Pool): BookingRepository {
       }
     },
 
-    async markPaymentFailed(reference, label) {
+    async markPaymentFailed(reference, label, selector) {
       const client = await pool.connect();
       try {
         await client.query('begin');
-        await client.query(
-          `update public.payments
-           set status = 'failed'
-           where id = (
-             select p.id
-             from public.payments p
-             join public.bookings b on b.id = p.booking_id
-             where b.reference = $1 and b.status <> 'confirmed' and p.status = 'pending'
-             order by p.id desc
-             limit 1
-           )`,
-          [reference],
+        const updated = await client.query(
+          `update public.payments p
+           set status = 'failed',
+               stripe_payment_intent_id = coalesce(p.stripe_payment_intent_id, $3)
+           from public.bookings b
+           where b.id = p.booking_id
+             and b.reference = $1
+             and b.status <> 'confirmed'
+             and p.status = 'pending'
+             and (
+               ($2::bigint is not null and p.id = $2)
+               or (
+                 $2::bigint is null
+                 and $3::text is not null
+                 and p.stripe_payment_intent_id = $3
+               )
+               or (
+                 $2::bigint is null
+                 and p.stripe_payment_intent_id is null
+                 and (
+                   select count(*)
+                   from public.payments pending_payment
+                   join public.bookings pending_booking on pending_booking.id = pending_payment.booking_id
+                   where pending_booking.reference = $1
+                     and pending_payment.status = 'pending'
+                 ) = 1
+               )
+             )`,
+          [reference, selector.paymentId, selector.paymentIntentId],
         );
-        await insertOperation(client, reference, label);
+        if ((updated.rowCount ?? 0) > 0) {
+          await insertOperation(client, reference, label);
+        }
         await client.query('commit');
       } catch (error) {
         await client.query('rollback');
@@ -502,30 +566,30 @@ export function createPostgresBookingRepository(pool: Pool): BookingRepository {
       }
     },
 
-    async markSessionExpired(reference) {
+    async markSessionExpired(reference, checkoutSessionId) {
       const client = await pool.connect();
       try {
         await client.query('begin');
-        await client.query(
-          `update public.payments
+        const updated = await client.query(
+          `update public.payments p
            set status = 'canceled'
-           where id = (
-             select p.id
-             from public.payments p
-             join public.bookings b on b.id = p.booking_id
-             where b.reference = $1 and b.status <> 'confirmed' and p.status = 'pending'
-             order by p.id desc
-             limit 1
-           )`,
-          [reference],
+           from public.bookings b
+           where b.id = p.booking_id
+             and b.reference = $1
+             and b.status <> 'confirmed'
+             and p.status = 'pending'
+             and p.stripe_checkout_session_id = $2`,
+          [reference, checkoutSessionId],
         );
-        await client.query(
-          `insert into public.operations (booking_id, label, status)
-           select id, 'session expirée', 'done'
-           from public.bookings
-           where reference = $1 and status <> 'confirmed'`,
-          [reference],
-        );
+        if ((updated.rowCount ?? 0) > 0) {
+          await client.query(
+            `insert into public.operations (booking_id, label, status)
+             select id, 'session expirée', 'done'
+             from public.bookings
+             where reference = $1 and status <> 'confirmed'`,
+            [reference],
+          );
+        }
         await client.query('commit');
       } catch (error) {
         await client.query('rollback');

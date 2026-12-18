@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatPrice, providerLabel } from '../flights/format.ts';
 import Alert from '../ui/Alert.tsx';
 import Loading from '../ui/Loading.tsx';
@@ -14,6 +14,9 @@ export default function Confirmation() {
   const [booking, setBooking] = useState<PublicBooking | null>(null);
   const [message, setMessage] = useState(reference ? '' : 'Référence de réservation manquante.');
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(Boolean(reference));
+  const [watch, setWatch] = useState(0);
+  const paying = useRef(false);
 
   useEffect(() => {
     if (!reference) {
@@ -22,6 +25,7 @@ export default function Confirmation() {
     let stopped = false;
     let timer = 0;
     let attempts = 0;
+    setChecking(true);
 
     async function tick() {
       try {
@@ -30,6 +34,7 @@ export default function Confirmation() {
           return;
         }
         if (!next) {
+          setChecking(false);
           setMessage('Réservation introuvable.');
           return;
         }
@@ -40,9 +45,12 @@ export default function Confirmation() {
           timer = window.setTimeout(() => {
             void tick();
           }, 2000);
+          return;
         }
+        setChecking(false);
       } catch (error) {
         if (!stopped) {
+          setChecking(false);
           setMessage(error instanceof Error ? error.message : 'La confirmation est indisponible.');
         }
       }
@@ -53,15 +61,17 @@ export default function Confirmation() {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [reference]);
+  }, [reference, watch]);
 
   async function accept() {
-    if (!booking) {
+    if (!booking || paying.current) {
       return;
     }
+    paying.current = true;
     setBusy(true);
     setMessage('');
     const result = await resumeCheckout(booking.reference);
+    paying.current = false;
     setBusy(false);
     if (result.kind === 'checkout') {
       window.location.assign(result.checkoutUrl);
@@ -107,12 +117,30 @@ export default function Confirmation() {
                 </p>
               </>
             )}
-            {booking.status === 'pending' && booking.fareState === 'matched' && (
+            {booking.status === 'pending' && booking.fareState === 'matched' && checking && (
               <div className="mt-3">
                 <Loading
                   plain
                   label="Paiement en cours de vérification. Cette page se met à jour toute seule."
                 />
+              </div>
+            )}
+            {booking.status === 'pending' && booking.fareState === 'matched' && !checking && (
+              <div className="mt-3">
+                <Alert>
+                  <p>Le paiement n’est pas encore confirmé.</p>
+                  <p className="mt-2">
+                    S’il a été accepté, une nouvelle vérification le récupère. Sinon, reprenez le paiement.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button className={btnSecondary} type="button" onClick={() => setWatch((value) => value + 1)}>
+                      Vérifier à nouveau
+                    </button>
+                    <button className={btnPrimary} disabled={busy} type="button" onClick={() => void accept()}>
+                      {busy ? 'Paiement…' : 'Reprendre le paiement'}
+                    </button>
+                  </div>
+                </Alert>
               </div>
             )}
             {booking.status === 'cancelled' && (

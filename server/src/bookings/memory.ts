@@ -64,6 +64,27 @@ export function createMemoryBookingRepository(): BookingRepository & {
     historyByRef.set(reference, list);
   }
 
+  function requirePayment(reference: string, paymentId: number): StoredPayment {
+    const booking = requireBooking(reference);
+    const payment = (paymentsByRef.get(reference) ?? []).find((item) => item.id === paymentId);
+    if (!payment) {
+      throw new Error('Paiement introuvable');
+    }
+    if (booking.payment?.id === payment.id) {
+      booking.payment = payment;
+    }
+    return payment;
+  }
+
+  function syncLatest(reference: string): void {
+    const booking = find(reference);
+    const payments = paymentsByRef.get(reference) ?? [];
+    const latest = payments[payments.length - 1];
+    if (booking) {
+      booking.payment = latest ? { ...latest } : null;
+    }
+  }
+
   function toAgency(booking: StoredBooking): AgencyBooking {
     return {
       reference: booking.reference,
@@ -161,20 +182,27 @@ export function createMemoryBookingRepository(): BookingRepository & {
       return booking ? clone(booking) : null;
     },
 
-    async setCheckoutSession(reference, sessionId) {
-      const booking = requireBooking(reference);
-      if (!booking.payment) {
-        throw new Error('Paiement introuvable');
+    async findPaymentForCheckout(reference, checkoutSessionId) {
+      const payments = paymentsByRef.get(reference) ?? [];
+      const matched = [...payments].reverse().find((payment) => payment.stripeCheckoutSessionId === checkoutSessionId);
+      if (matched) {
+        return { ...matched };
       }
-      booking.payment.stripeCheckoutSessionId = sessionId;
+      const pending = payments.filter((payment) => payment.status === 'pending');
+      if (pending.length === 1) {
+        return { ...pending[0] };
+      }
+      return null;
     },
 
-    async setPaymentIntent(reference, paymentIntentId) {
-      const booking = requireBooking(reference);
-      if (!booking.payment) {
-        throw new Error('Paiement introuvable');
-      }
-      booking.payment.stripePaymentIntentId = paymentIntentId;
+    async setCheckoutSession(reference, paymentId, sessionId) {
+      const payment = requirePayment(reference, paymentId);
+      payment.stripeCheckoutSessionId = sessionId;
+    },
+
+    async setPaymentIntent(reference, paymentId, paymentIntentId) {
+      const payment = requirePayment(reference, paymentId);
+      payment.stripePaymentIntentId = paymentIntentId;
     },
 
     async applyPriceChange(input) {
@@ -204,14 +232,29 @@ export function createMemoryBookingRepository(): BookingRepository & {
 
     async markConfirmed(input) {
       const booking = requireBooking(input.reference);
+      const payments = paymentsByRef.get(input.reference) ?? [];
+      const target = payments.find((payment) => payment.id === input.paymentId);
+      if (!target) {
+        throw new Error('Paiement introuvable');
+      }
       booking.status = 'confirmed';
       booking.fareState = 'matched';
-      if (booking.payment) {
-        booking.payment.status = 'succeeded';
-        booking.payment.stripePaymentIntentId = input.paymentIntentId;
-        booking.payment.stripeChargeId = input.chargeId;
+      target.status = 'succeeded';
+      target.stripePaymentIntentId = input.paymentIntentId;
+      target.stripeChargeId = input.chargeId;
+      const superseded: string[] = [];
+      for (const payment of payments) {
+        if (payment.id !== target.id && payment.status === 'pending') {
+          payment.status = 'canceled';
+          if (payment.stripePaymentIntentId) {
+            superseded.push(payment.stripePaymentIntentId);
+          }
+        }
       }
+      const latest = payments[payments.length - 1];
+      booking.payment = latest ? { ...latest } : null;
       recordHistory(input.reference, 'paiement confirmé');
+      return superseded;
     },
 
     async markUnavailable(reference) {
@@ -323,22 +366,52 @@ export function createMemoryBookingRepository(): BookingRepository & {
       recordHistory(reference, label);
     },
 
-    async markPaymentFailed(reference, label) {
+    async markPaymentFailed(reference, label, selector) {
       const booking = requireBooking(reference);
-      if (booking.status !== 'confirmed' && booking.payment?.status === 'pending') {
-        booking.payment.status = 'failed';
+      if (booking.status === 'confirmed') {
+        return;
       }
+      const payments = paymentsByRef.get(reference) ?? [];
+      let target: StoredPayment | undefined;
+      if (selector.paymentId !== null) {
+        target = payments.find((payment) => payment.id === selector.paymentId && payment.status === 'pending');
+      } else if (selector.paymentIntentId) {
+        target = payments.find(
+          (payment) => payment.stripePaymentIntentId === selector.paymentIntentId && payment.status === 'pending',
+        );
+      }
+      if (!target && selector.paymentId === null) {
+        const pending = payments.filter((payment) => payment.status === 'pending' && !payment.stripePaymentIntentId);
+        if (pending.length === 1) {
+          target = pending[0];
+        }
+      }
+      if (!target) {
+        return;
+      }
+      target.status = 'failed';
+      if (selector.paymentIntentId && !target.stripePaymentIntentId) {
+        target.stripePaymentIntentId = selector.paymentIntentId;
+      }
+      syncLatest(reference);
       recordHistory(reference, label);
     },
 
-    async markSessionExpired(reference) {
+    async markSessionExpired(reference, checkoutSessionId) {
       const booking = requireBooking(reference);
-      if (booking.status !== 'confirmed' && booking.payment?.status === 'pending') {
-        booking.payment.status = 'canceled';
+      if (booking.status === 'confirmed' || !checkoutSessionId) {
+        return;
       }
-      if (booking.status !== 'confirmed') {
-        recordHistory(reference, 'session expirée');
+      const payments = paymentsByRef.get(reference) ?? [];
+      const target = payments.find(
+        (payment) => payment.stripeCheckoutSessionId === checkoutSessionId && payment.status === 'pending',
+      );
+      if (!target) {
+        return;
       }
+      target.status = 'canceled';
+      syncLatest(reference);
+      recordHistory(reference, 'session expirée');
     },
 
     async claimStripeEvent(id, type, payload) {

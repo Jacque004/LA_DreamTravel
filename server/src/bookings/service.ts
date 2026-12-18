@@ -4,7 +4,7 @@ import { logger } from '../logger';
 import type { CheckoutCompleted, PaymentFailed, StripeGateway } from '../stripe/gateway';
 import { assessFare, authorizationToCancel, bumpForRequest, type FareAssessment } from './fare';
 import { offerSnapshot, QUOTE_TTL_MS, signQuote, verifyQuote, type SignedQuote } from './quote';
-import type { BookingRepository, StoredBooking } from './repository';
+import type { BookingRepository, StoredBooking, StoredPayment } from './repository';
 import { bookingRequestSchema, fieldErrors } from './schema';
 
 export type BookingServices = {
@@ -206,15 +206,11 @@ export async function resumeCheckout(
     return { type: 'unavailable' };
   }
 
-  if (booking.payment?.status === 'pending' && booking.payment.stripePaymentIntentId) {
-    await services.stripe.cancelPaymentIntent(booking.payment.stripePaymentIntentId);
-  }
-  await services.repository.addPendingPayment(booking.reference, assessment.priceCents);
-  const refreshed = await services.repository.findByReference(booking.reference);
-  if (!refreshed) {
+  const payable = await ensurePayablePayment(services, booking);
+  if (!payable) {
     return { type: 'not_found' };
   }
-  return openCheckout(services, refreshed);
+  return openCheckout(services, payable);
 }
 
 export async function readBooking(
@@ -225,7 +221,8 @@ export async function readBooking(
   if (!booking) {
     return null;
   }
-  return toPublicBooking(booking);
+  const synced = await syncCheckout(services, booking);
+  return toPublicBooking(synced);
 }
 
 export async function handleCheckoutCompleted(
@@ -242,7 +239,21 @@ export async function handleCheckoutCompleted(
     logger.warn(`Réservation inconnue ${session.bookingReference}`);
     return;
   }
-  if (booking.status === 'confirmed' || booking.payment?.status === 'succeeded') {
+  const target = await services.repository.findPaymentForCheckout(booking.reference, session.id);
+  if (booking.status === 'confirmed' || target?.status === 'succeeded' || booking.payment?.status === 'succeeded') {
+    const kept =
+      target?.status === 'succeeded'
+        ? target.stripePaymentIntentId
+        : booking.payment?.stripePaymentIntentId ?? null;
+    if (session.paymentIntentId && session.paymentIntentId !== kept) {
+      await services.stripe.cancelPaymentIntent(session.paymentIntentId);
+    }
+    return;
+  }
+  if (!target || target.status !== 'pending') {
+    if (session.paymentIntentId) {
+      await services.stripe.cancelPaymentIntent(session.paymentIntentId);
+    }
     return;
   }
   if (booking.status === 'anomalie') {
@@ -260,9 +271,7 @@ export async function handleCheckoutCompleted(
   if (amountDiffers || currencyDiffers) {
     if (session.paymentIntentId) {
       await services.stripe.cancelPaymentIntent(session.paymentIntentId);
-      if (booking.payment) {
-        await services.repository.setPaymentIntent(booking.reference, session.paymentIntentId);
-      }
+      await services.repository.setPaymentIntent(booking.reference, target.id, session.paymentIntentId);
     }
     if (amountDiffers) {
       await services.repository.markAnomaly(booking.reference, 'montant incorrect');
@@ -277,19 +286,18 @@ export async function handleCheckoutCompleted(
     return;
   }
 
-  if (!session.paymentIntentId || !booking.payment || booking.payment.status !== 'pending') {
-    if (!session.paymentIntentId) {
-      logger.warn(`Session Stripe ${session.id || 'inconnue'} sans payment intent`);
-    }
+  if (!session.paymentIntentId) {
+    logger.warn(`Session Stripe ${session.id || 'inconnue'} sans payment intent`);
     return;
   }
 
-  await services.repository.setPaymentIntent(booking.reference, session.paymentIntentId);
+  await services.repository.setPaymentIntent(booking.reference, target.id, session.paymentIntentId);
 
   if (!booking.offerSnapshot || !booking.searchQuery) {
     const captured = await services.stripe.capturePaymentIntent(session.paymentIntentId);
-    await services.repository.markConfirmed({
+    await confirmAndRelease(services, {
       reference: booking.reference,
+      paymentId: target.id,
       paymentIntentId: session.paymentIntentId,
       chargeId: captured.chargeId,
     });
@@ -313,8 +321,9 @@ export async function handleCheckoutCompleted(
 
   if (assessment.kind === 'proceed') {
     const captured = await services.stripe.capturePaymentIntent(session.paymentIntentId);
-    await services.repository.markConfirmed({
+    await confirmAndRelease(services, {
       reference: booking.reference,
+      paymentId: target.id,
       paymentIntentId: session.paymentIntentId,
       chargeId: captured.chargeId,
     });
@@ -349,13 +358,16 @@ export async function handleCheckoutExpired(
     logger.warn(`Réservation inconnue ${session.bookingReference}`);
     return;
   }
+  if (
+    session.paymentIntentId &&
+    session.paymentIntentId !== booking.payment?.stripePaymentIntentId
+  ) {
+    await services.stripe.cancelPaymentIntent(session.paymentIntentId);
+  }
   if (booking.status === 'confirmed' || booking.payment?.status === 'succeeded') {
     return;
   }
-  if (session.paymentIntentId) {
-    await services.stripe.cancelPaymentIntent(session.paymentIntentId);
-  }
-  await services.repository.markSessionExpired(booking.reference);
+  await services.repository.markSessionExpired(booking.reference, session.id);
 }
 
 export async function handlePaymentFailed(
@@ -374,7 +386,10 @@ export async function handlePaymentFailed(
   if (booking.status === 'confirmed' || booking.payment?.status === 'succeeded') {
     return;
   }
-  await services.repository.markPaymentFailed(booking.reference, 'paiement échoué');
+  await services.repository.markPaymentFailed(booking.reference, 'paiement échoué', {
+    paymentId: intent.paymentId,
+    paymentIntentId: intent.id || null,
+  });
 }
 
 export async function createAgencyPaymentLink(
@@ -397,15 +412,11 @@ export async function createAgencyPaymentLink(
   if (!current?.currency) {
     return { type: 'unavailable' };
   }
-  if (current.payment?.status === 'pending' && current.payment.stripePaymentIntentId) {
-    await services.stripe.cancelPaymentIntent(current.payment.stripePaymentIntentId);
-  }
-  await services.repository.addPendingPayment(current.reference, current.amountCents);
-  const refreshed = await services.repository.findByReference(reference);
-  if (!refreshed?.currency) {
+  const payable = await ensurePayablePayment(services, current);
+  if (!payable?.currency) {
     return { type: 'not_found' };
   }
-  return openAgencyCheckout(services, refreshed);
+  return openAgencyCheckout(services, payable);
 }
 
 export function toPublicBooking(booking: StoredBooking): PublicBooking {
@@ -440,21 +451,11 @@ async function openCheckout(
     throw new Error('Réservation incomplète');
   }
   const origin = services.clientOrigin.replace(/\/$/, '');
-  const session = await services.stripe.createCheckoutSession({
-    reference: booking.reference,
-    amountCents: booking.amountCents,
-    currency: booking.currency,
+  return startCheckout(services, booking, {
     productName: `Vol ${booking.offerSnapshot.origin}-${booking.offerSnapshot.destination}`,
     successUrl: `${origin}/confirmation?reference=${encodeURIComponent(booking.reference)}`,
     cancelUrl: `${origin}/?reprise=${encodeURIComponent(booking.reference)}`,
-    captureMethod: 'manual',
   });
-  await services.repository.setCheckoutSession(booking.reference, session.id);
-  return {
-    type: 'checkout',
-    reference: booking.reference,
-    checkoutUrl: session.url,
-  };
 }
 
 async function openAgencyCheckout(
@@ -465,21 +466,131 @@ async function openAgencyCheckout(
     return { type: 'unavailable' };
   }
   const origin = services.clientOrigin.replace(/\/$/, '');
-  const session = await services.stripe.createCheckoutSession({
-    reference: booking.reference,
-    amountCents: booking.amountCents,
-    currency: booking.currency,
+  return startCheckout(services, booking, {
     productName: `Réservation ${booking.reference}`,
     successUrl: `${origin}/confirmation?reference=${encodeURIComponent(booking.reference)}`,
     cancelUrl: `${origin}/agence`,
-    captureMethod: 'manual',
   });
-  await services.repository.setCheckoutSession(booking.reference, session.id);
+}
+
+async function startCheckout(
+  services: BookingServices,
+  booking: StoredBooking,
+  urls: { productName: string; successUrl: string; cancelUrl: string },
+): Promise<BookingOutcome> {
+  if (!booking.currency || !booking.payment) {
+    return { type: 'unavailable' };
+  }
+  const reusable = await reusableSessionUrl(services, booking.payment);
+  if (reusable) {
+    return { type: 'checkout', reference: booking.reference, checkoutUrl: reusable };
+  }
+  const session = await services.stripe.createCheckoutSession({
+    reference: booking.reference,
+    paymentId: booking.payment.id,
+    amountCents: booking.amountCents,
+    currency: booking.currency,
+    productName: urls.productName,
+    successUrl: urls.successUrl,
+    cancelUrl: urls.cancelUrl,
+    captureMethod: 'manual',
+    idempotencyKey: `checkout-${booking.payment.id}`,
+  });
+  await services.repository.setCheckoutSession(booking.reference, booking.payment.id, session.id);
   return {
     type: 'checkout',
     reference: booking.reference,
     checkoutUrl: session.url,
   };
+}
+
+async function ensurePayablePayment(
+  services: BookingServices,
+  booking: StoredBooking,
+): Promise<StoredBooking | null> {
+  const payment = booking.payment;
+  if (payment?.status === 'pending' && payment.stripeCheckoutSessionId && !payment.stripePaymentIntentId) {
+    const remote = await readRemoteCheckout(services, payment.stripeCheckoutSessionId);
+    if (remote?.status === 'open') {
+      return booking;
+    }
+    if (remote) {
+      await services.repository.addPendingPayment(booking.reference, booking.amountCents);
+      return services.repository.findByReference(booking.reference);
+    }
+  }
+  if (payment?.status === 'pending' && payment.stripePaymentIntentId) {
+    await services.stripe.cancelPaymentIntent(payment.stripePaymentIntentId);
+    await services.repository.addPendingPayment(booking.reference, booking.amountCents);
+    return services.repository.findByReference(booking.reference);
+  }
+  if (!payment || payment.status !== 'pending') {
+    await services.repository.addPendingPayment(booking.reference, booking.amountCents);
+    return services.repository.findByReference(booking.reference);
+  }
+  return booking;
+}
+
+async function reusableSessionUrl(services: BookingServices, payment: StoredPayment): Promise<string | null> {
+  if (payment.status !== 'pending' || !payment.stripeCheckoutSessionId || payment.stripePaymentIntentId) {
+    return null;
+  }
+  const remote = await readRemoteCheckout(services, payment.stripeCheckoutSessionId);
+  return remote?.status === 'open' && remote.url ? remote.url : null;
+}
+
+async function readRemoteCheckout(services: BookingServices, sessionId: string) {
+  try {
+    return await services.stripe.retrieveCheckoutSession(sessionId);
+  } catch (error) {
+    logger.warn(error instanceof Error ? error.message : 'Session Stripe illisible');
+    return null;
+  }
+}
+
+async function syncCheckout(services: BookingServices, booking: StoredBooking): Promise<StoredBooking> {
+  if (booking.status !== 'pending' || booking.fareState !== 'matched') {
+    return booking;
+  }
+  const payment = booking.payment;
+  if (!payment || payment.status !== 'pending' || !payment.stripeCheckoutSessionId) {
+    return booking;
+  }
+  const remote = await readRemoteCheckout(services, payment.stripeCheckoutSessionId);
+  if (!remote || remote.status === 'open') {
+    return booking;
+  }
+  const session: CheckoutCompleted = {
+    id: remote.id,
+    amountTotal: remote.amountTotal,
+    currency: remote.currency,
+    bookingReference: booking.reference,
+    paymentIntentId: remote.paymentIntentId,
+    paymentId: remote.paymentId,
+  };
+  if (remote.status === 'complete') {
+    await handleCheckoutCompleted(services, session);
+  } else {
+    await handleCheckoutExpired(services, session);
+  }
+  return (await services.repository.findByReference(booking.reference)) ?? booking;
+}
+
+async function confirmAndRelease(
+  services: BookingServices,
+  input: {
+    reference: string;
+    paymentId: number;
+    paymentIntentId: string;
+    chargeId: string | null;
+  },
+): Promise<void> {
+  const superseded = await services.repository.markConfirmed(input);
+  for (const paymentIntentId of superseded) {
+    if (paymentIntentId !== input.paymentIntentId) {
+      await services.stripe.cancelPaymentIntent(paymentIntentId);
+    }
+  }
 }
 
 function normalizeCurrency(value: string | null | undefined): string | null {

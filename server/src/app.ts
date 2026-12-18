@@ -16,6 +16,7 @@ import { getPool } from './db/pool';
 import { createDuffelProvider } from './flights/providers/duffel';
 import { createMockProvider } from './flights/providers/mock';
 import type { FlightSearchDeps } from './flights/types';
+import { isTransientDbError } from './db/transient';
 import { logger } from './logger';
 import { createAgentRouter } from './routes/agent';
 import { createCompanyRouter, type CompanyAccess } from './routes/company';
@@ -120,6 +121,12 @@ export function createApp(options: AppOptions = {}) {
       _next: express.NextFunction,
     ) => {
       logger.error(err instanceof Error ? err.message : 'Erreur interne');
+      if (isTransientDbError(err)) {
+        res.status(503).json({
+          error: 'La base de données est momentanément injoignable. Réessayez.',
+        });
+        return;
+      }
       res.status(500).json({ error: 'Une erreur est survenue. Réessayez dans un instant.' });
     },
   );

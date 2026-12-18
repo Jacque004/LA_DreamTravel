@@ -269,7 +269,7 @@ describe('fournisseur Duffel', () => {
 
     const provider = createDuffelProvider({
       token: 'duffel_test_fake',
-      timeoutMs: 8_000,
+      timeoutMs: 30_000,
       fetchImpl: async (input, init) => {
         requestUrl = String(input);
         requestInit = init;
@@ -287,7 +287,7 @@ describe('fournisseur Duffel', () => {
     };
 
     expect(requestUrl).toContain('return_offers=true');
-    expect(requestUrl).toContain('supplier_timeout=6000');
+    expect(requestUrl).toContain('supplier_timeout=20000');
     expect(headers.get('Duffel-Version')).toBe('v2');
     expect(headers.get('Authorization')).toBe('Bearer duffel_test_fake');
     expect(body.data.slices).toHaveLength(2);

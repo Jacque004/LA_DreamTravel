@@ -79,6 +79,18 @@ function createFakeStripe() {
       const id = `cs_${sessions.length}`;
       return { id, url: `https://checkout.test/${id}` };
     },
+    async retrieveCheckoutSession(id) {
+      return {
+        id,
+        url: `https://checkout.test/${id}`,
+        status: 'open' as const,
+        amountTotal: null,
+        currency: null,
+        bookingReference: null,
+        paymentId: null,
+        paymentIntentId: null,
+      };
+    },
     async capturePaymentIntent(id) {
       captured.push(id);
       return { chargeId: `ch_${id}` };

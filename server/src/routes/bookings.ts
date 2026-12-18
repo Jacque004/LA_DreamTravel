@@ -1,6 +1,7 @@
 import { Router, type Response } from 'express';
 import type { BookingOutcome, BookingServices } from '../bookings/service';
 import { placeBooking, readBooking, resumeCheckout } from '../bookings/service';
+import { logger } from '../logger';
 
 const REFERENCE = /^[A-Z0-9-]{4,40}$/;
 
@@ -65,6 +66,9 @@ function isReference(value: string | string[] | undefined): value is string {
 }
 
 function sendOutcome(res: Response, outcome: BookingOutcome, successStatus: number): void {
+  if (outcome.type !== 'checkout') {
+    logger.warn(`Réservation refusée : ${outcome.type}`);
+  }
   switch (outcome.type) {
     case 'checkout':
       res.status(successStatus).json({

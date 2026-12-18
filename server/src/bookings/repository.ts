@@ -84,8 +84,9 @@ export type NewBooking = {
 export interface BookingRepository {
   createPending(input: NewBooking): Promise<StoredBooking>;
   findByReference(reference: string): Promise<StoredBooking | null>;
-  setCheckoutSession(reference: string, sessionId: string): Promise<void>;
-  setPaymentIntent(reference: string, paymentIntentId: string): Promise<void>;
+  findPaymentForCheckout(reference: string, checkoutSessionId: string): Promise<StoredPayment | null>;
+  setCheckoutSession(reference: string, paymentId: number, sessionId: string): Promise<void>;
+  setPaymentIntent(reference: string, paymentId: number, paymentIntentId: string): Promise<void>;
   applyPriceChange(input: {
     reference: string;
     previousCents: number;
@@ -95,9 +96,10 @@ export interface BookingRepository {
   markPaymentCanceled(reference: string): Promise<void>;
   markConfirmed(input: {
     reference: string;
+    paymentId: number;
     paymentIntentId: string;
     chargeId: string | null;
-  }): Promise<void>;
+  }): Promise<string[]>;
   markUnavailable(reference: string): Promise<void>;
   markCancelled(reference: string): Promise<void>;
   addPendingPayment(reference: string, amountCents: number): Promise<void>;
@@ -107,8 +109,12 @@ export interface BookingRepository {
   setCurrencyIfMissing(reference: string, currency: string): Promise<void>;
   addOperation(reference: string, label: string): Promise<void>;
   markAnomaly(reference: string, label: string): Promise<void>;
-  markPaymentFailed(reference: string, label: string): Promise<void>;
-  markSessionExpired(reference: string): Promise<void>;
+  markPaymentFailed(
+    reference: string,
+    label: string,
+    selector: { paymentId: number | null; paymentIntentId: string | null },
+  ): Promise<void>;
+  markSessionExpired(reference: string, checkoutSessionId: string): Promise<void>;
   claimStripeEvent(
     id: string,
     type: string,

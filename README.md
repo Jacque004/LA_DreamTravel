@@ -70,7 +70,7 @@ Amadeus n’est pas branché. Duffel couvre l’API externe demandée. Le fourni
 
 Une marge fixe, en centimes, est ajoutée à chaque offre avant l’affichage. La valeur par défaut est `FLIGHT_MARGIN_CENTS=1500`, soit 15,00. Les prix sont triés du moins cher au plus cher, par devise. La compagnie, les horaires, la durée et les escales sont affichés quand Duffel ou le fournisseur fictif les fournissent.
 
-Chaque fournisseur a un délai maximum (`FLIGHT_SEARCH_TIMEOUT_MS`, 8 secondes par défaut). S’il échoue, ses offres manquent et un message l’indique. Si les deux échouent, la recherche s’arrête avec une erreur lisible.
+Chaque fournisseur a un délai maximum (`FLIGHT_SEARCH_TIMEOUT_MS`, 30 secondes par défaut). Duffel a souvent besoin de 10 à 20 secondes. S’il échoue, ses offres manquent et un message l’indique. Si les deux échouent, la recherche s’arrête avec une erreur lisible.
 
 Le tableau de bord Duffel, page **Vols**, reste vide : le prototype lit les offres, il ne crée pas de commande Duffel. Le billet est enregistré ici, le paiement part chez Stripe.
 

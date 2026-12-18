@@ -20,6 +20,7 @@ export type CheckoutCompleted = {
   currency: string | null;
   bookingReference: string | null;
   paymentIntentId: string | null;
+  paymentId: number | null;
 };
 
 export type PaymentFailed = {
@@ -27,6 +28,18 @@ export type PaymentFailed = {
   amount: number | null;
   currency: string | null;
   bookingReference: string | null;
+  paymentId: number | null;
+};
+
+export type RemoteCheckout = {
+  id: string;
+  url: string | null;
+  status: 'open' | 'complete' | 'expired';
+  amountTotal: number | null;
+  currency: string | null;
+  bookingReference: string | null;
+  paymentId: number | null;
+  paymentIntentId: string | null;
 };
 
 export type GatewayEvent = {
@@ -38,16 +51,19 @@ export type GatewayEvent = {
 
 export type CheckoutSessionInput = {
   reference: string;
+  paymentId: number;
   amountCents: number;
   currency: string;
   productName: string;
   successUrl: string;
   cancelUrl: string;
   captureMethod: 'manual';
+  idempotencyKey: string;
 };
 
 export interface StripeGateway {
   createCheckoutSession(input: CheckoutSessionInput): Promise<{ id: string; url: string }>;
+  retrieveCheckoutSession(id: string): Promise<RemoteCheckout | null>;
   capturePaymentIntent(id: string): Promise<{ chargeId: string | null }>;
   cancelPaymentIntent(id: string): Promise<void>;
   constructEvent(rawBody: Buffer, signature: string | undefined): GatewayEvent;
@@ -78,9 +94,17 @@ export function createStripeGateway(
         ],
         payment_intent_data: {
           capture_method: input.captureMethod,
-          metadata: { bookingReference: input.reference },
+          metadata: {
+            bookingReference: input.reference,
+            paymentId: String(input.paymentId),
+          },
         },
-        metadata: { bookingReference: input.reference },
+        metadata: {
+          bookingReference: input.reference,
+          paymentId: String(input.paymentId),
+        },
+      }, {
+        idempotencyKey: input.idempotencyKey,
       });
 
       if (!session.url) {
@@ -88,6 +112,32 @@ export function createStripeGateway(
       }
 
       return { id: session.id, url: session.url };
+    },
+
+    async retrieveCheckoutSession(id) {
+      try {
+        const session = await stripe.checkout.sessions.retrieve(id);
+        const status = checkoutStatus(session.status);
+        if (!status) {
+          return null;
+        }
+        const metadata = session.metadata ?? {};
+        return {
+          id: session.id,
+          url: session.url,
+          status,
+          amountTotal: session.amount_total,
+          currency: session.currency,
+          bookingReference: textOrNull(metadata.bookingReference),
+          paymentId: paymentIdOf(metadata.paymentId),
+          paymentIntentId: paymentIntentId(session.payment_intent),
+        };
+      } catch (error) {
+        if (error instanceof Stripe.errors.StripeError && error.statusCode === 404) {
+          return null;
+        }
+        throw error;
+      }
     },
 
     async capturePaymentIntent(id) {
@@ -171,6 +221,7 @@ function readSession(value: unknown): CheckoutCompleted {
     currency: typeof record.currency === 'string' ? record.currency : null,
     bookingReference: typeof reference === 'string' && reference.trim() ? reference : null,
     paymentIntentId: paymentIntentId(record.payment_intent),
+    paymentId: paymentIdOf(metadata.paymentId),
   };
 }
 
@@ -183,7 +234,36 @@ function readPaymentIntent(value: unknown): PaymentFailed {
     amount: typeof record.amount === 'number' ? record.amount : null,
     currency: typeof record.currency === 'string' ? record.currency : null,
     bookingReference: typeof reference === 'string' && reference.trim() ? reference : null,
+    paymentId: paymentIdOf(metadata.paymentId),
   };
+}
+
+function checkoutStatus(value: string | null): RemoteCheckout['status'] | null {
+  if (value === 'open') {
+    return 'open';
+  }
+  if (value === 'complete') {
+    return 'complete';
+  }
+  if (value === 'expired') {
+    return 'expired';
+  }
+  return null;
+}
+
+function paymentIdOf(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) {
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null;
 }
 
 function paymentIntentId(value: unknown): string | null {

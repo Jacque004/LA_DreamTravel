@@ -32,7 +32,7 @@ const schema = z.object({
   ),
   FLIGHT_SEARCH_TIMEOUT_MS: z.preprocess(
     blankToUndefined,
-    z.coerce.number().int().positive().max(120_000).default(8_000),
+    z.coerce.number().int().positive().max(120_000).default(30_000),
   ),
   STRIPE_SECRET_KEY: z.preprocess(blankToUndefined, z.string().min(1).optional()),
   STRIPE_WEBHOOK_SECRET: z.preprocess(blankToUndefined, z.string().min(1).optional()),
